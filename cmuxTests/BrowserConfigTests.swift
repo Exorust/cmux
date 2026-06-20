@@ -2959,17 +2959,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         private(set) var hideCount = 0
         private(set) var closeCount = 0
         private let hideBehavior: HideBehavior
-        private let requiresAttachmentToShow: Bool
         private var visible = false
         private var attached = false
         private weak var frontendWebView: WKWebView?
 
-        init(
-            hideBehavior: HideBehavior = .unsupported,
-            requiresAttachmentToShow: Bool = false
-        ) {
+        init(hideBehavior: HideBehavior = .unsupported) {
             self.hideBehavior = hideBehavior
-            self.requiresAttachmentToShow = requiresAttachmentToShow
             super.init()
         }
 
@@ -2996,8 +2991,6 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         @objc func show() {
             showCount += 1
-            guard !requiresAttachmentToShow ||
-                (attached && frontendWebView?.window != nil) else { return }
             visible = true
         }
 
@@ -3028,14 +3021,10 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
     }
 
     private func makePanelWithInspector(
-        hideBehavior: FakeInspector.HideBehavior = .unsupported,
-        requiresAttachmentToShow: Bool = false
+        hideBehavior: FakeInspector.HideBehavior = .unsupported
     ) -> (BrowserPanel, FakeInspector) {
         let panel = BrowserPanel(workspaceId: UUID())
-        let inspector = FakeInspector(
-            hideBehavior: hideBehavior,
-            requiresAttachmentToShow: requiresAttachmentToShow
-        )
+        let inspector = FakeInspector(hideBehavior: hideBehavior)
         panel.webView.cmuxSetUnitTestInspector(inspector)
         return (panel, inspector)
     }
@@ -3685,8 +3674,8 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         XCTAssertEqual(inspector.closeCount, 0)
     }
 
-    func testAttachedInspectorRevealReattachesFrontendAfterLayoutReentry() {
-        let (panel, inspector) = makePanelWithInspector(requiresAttachmentToShow: true)
+    func testRepeatedDevToolsRevealDoesNotForceWebKitAttach() {
+        let (panel, inspector) = makePanelWithInspector()
         defer { closeBrowserPanel(panel) }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 240),
@@ -3715,23 +3704,27 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         XCTAssertTrue(panel.showDeveloperTools())
         XCTAssertTrue(panel.isDeveloperToolsVisible())
-        XCTAssertEqual(inspector.attachCount, 1)
-        XCTAssertTrue(inspector.isAttached())
-
-        panel.noteDeveloperToolsHostAttached()
-        inspector.close()
+        waitForDeveloperToolsTransitions()
+        XCTAssertEqual(inspector.attachCount, 0)
         XCTAssertFalse(inspector.isAttached())
+
+        XCTAssertTrue(panel.hideDeveloperTools())
+        waitForDeveloperToolsTransitions()
         XCTAssertFalse(panel.isDeveloperToolsVisible())
+        XCTAssertEqual(inspector.closeCount, 1)
 
-        panel.requestDeveloperToolsRefreshAfterNextAttach(reason: "unit-test-layout-reentry")
-        panel.restoreDeveloperToolsAfterAttachIfNeeded()
-
+        XCTAssertTrue(panel.showDeveloperTools())
+        waitForDeveloperToolsTransitions()
         XCTAssertTrue(
-            inspector.isAttached(),
-            "Reveal after split/layout reentry must attach the inspector frontend before asking WebKit to show it"
+            panel.isDeveloperToolsVisible(),
+            "DevTools must reopen after an explicit close without remounting through WebKit's attached-inspector path"
         )
-        XCTAssertTrue(panel.isDeveloperToolsVisible())
-        XCTAssertEqual(inspector.attachCount, 2)
+        XCTAssertEqual(
+            inspector.attachCount,
+            0,
+            "Repeated DevTools open/close cycles must not call WebKit's private attach selector"
+        )
+        XCTAssertEqual(inspector.showCount, 2)
     }
 
     func testSyncRespectsManualCloseAndPreventsUnexpectedRestore() {
