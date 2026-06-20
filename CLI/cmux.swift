@@ -10152,6 +10152,7 @@ struct CMUXCLI {
             "IdentitiesOnly=yes",
             "IdentityFile=/dev/null",
             "PreferredAuthentications=none,password",
+            "NumberOfPasswordPrompts=1",
             "ControlMaster=no",
         ]
         let destination = "\(username)@\(host)"
