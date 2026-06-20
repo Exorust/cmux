@@ -279,14 +279,21 @@ extension TerminalSurface {
         }
 #endif
 
-        Task { @MainActor in
-            // Keep free behavior aligned with deinit: perform the runtime teardown on
-            // the next main-actor turn so SIGHUP delivery is deterministic but non-reentrant.
-            ghostty_surface_free(surfaceToFree)
-            callbackContext?.release()
-            manualIOContext?.release()
-            teeLease?.release()
-        }
+        // Route through the teardown coordinator (off the main thread) to
+        // avoid deadlocking with the renderer mailbox's .forever pushes,
+        // which block the main thread waiting for the renderer to drain.
+        // ghostty_surface_free joins the renderer/io/io-reader threads;
+        // calling it on the MainActor while the renderer is blocked on
+        // main-thread dispatch causes a permanent deadlock and thread leak.
+        runtimeTeardown.enqueueRuntimeTeardown(
+            id: id,
+            workspaceId: tabId,
+            reason: "teardown",
+            surface: surfaceToFree,
+            callbackContext: callbackContext
+        )
+        manualIOContext?.release()
+        teeLease?.release()
     }
 
     /// Frees the runtime surface while keeping the model alive for an
@@ -348,12 +355,15 @@ extension TerminalSurface {
         }
 #endif
 
-        Task { @MainActor in
-            ghostty_surface_free(surfaceToFree)
-            callbackContext?.release()
-            manualIOContext?.release()
-            teeLease?.release()
-        }
+        runtimeTeardown.enqueueRuntimeTeardown(
+            id: id,
+            workspaceId: tabId,
+            reason: reason,
+            surface: surfaceToFree,
+            callbackContext: callbackContext
+        )
+        manualIOContext?.release()
+        teeLease?.release()
     }
 
     /// Marks the resume side of agent hibernation and primes the next runtime
